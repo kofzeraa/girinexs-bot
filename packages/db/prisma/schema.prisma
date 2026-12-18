@@ -1,0 +1,541 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+/// ===================== Identidade =====================
+
+model User {
+  id         String   @id @default(cuid())
+  discordId  String   @unique
+  username   String
+  avatar     String?
+  email      String?
+  isMaster   Boolean  @default(false)
+  blocked    Boolean  @default(false)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  account       DiscordAccount?
+  permissions   GuildPermission[]
+  subscriptions Subscription[]
+  payments      Payment[]
+  customBots    CustomBotInstance[]
+  auditLogs     AuditLog[]
+}
+
+model DiscordAccount {
+  id                 String   @id @default(cuid())
+  userId             String   @unique
+  /// Tokens OAuth do usuário, sempre criptografados (AES-256-GCM)
+  accessTokenEnc     String
+  refreshTokenEnc    String?
+  expiresAt          DateTime
+  scope              String
+  updatedAt          DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+/// ===================== Servidores =====================
+
+model DiscordGuild {
+  id          String   @id // snowflake do Discord
+  name        String
+  icon        String?
+  ownerId     String?
+  memberCount Int?
+  botPresent  Boolean  @default(false)
+  suspended   Boolean  @default(false)
+  installedAt DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  /// null = bot oficial compartilhado
+  customBotId String?
+
+  config        GuildConfig?
+  welcome       WelcomeConfig?
+  ai            AIConfig?
+  modules       GuildModule[]
+  permissions   GuildPermission[]
+  cases         ModerationCase[]
+  warnings      Warning[]
+  tickets       Ticket[]
+  aiUsage       AIUsage[]
+  levels        Level[]
+  xpTx          XPTransaction[]
+  wallets       EconomyWallet[]
+  econTx        EconomyTransaction[]
+  giveaways     Giveaway[]
+  events        Event[]
+  suggestions   Suggestion[]
+  twitch        TwitchIntegration[]
+  youtube       YouTubeIntegration[]
+  subscriptions Subscription[]
+  payments      Payment[]
+  auditLogs     AuditLog[]
+  customBot     CustomBotInstance? @relation(fields: [customBotId], references: [id])
+
+  @@index([suspended])
+}
+
+model GuildConfig {
+  guildId        String  @id
+  primaryColor   String  @default("#E50914")
+  secondaryColor String  @default("#A80000")
+  displayName    String?
+  footerText     String?
+  bannerUrl      String?
+  logChannelId   String?
+  modRoleIds     String[] @default([])
+  /// Config de segurança por servidor (anti-spam, anti-raid, etc.)
+  security       Json     @default("{}")
+  ticketConfig   Json     @default("{}")
+  xpConfig       Json     @default("{}")
+  updatedAt      DateTime @updatedAt
+
+  guild DiscordGuild @relation(fields: [guildId], references: [id], onDelete: Cascade)
+}
+
+model GuildModule {
+  id      String  @id @default(cuid())
+  guildId String
+  key     String // moderation, security, tickets, welcome, ai, xp, economy, music, giveaways, twitch, youtube, events
+  enabled Boolean @default(true)
+  /// Desativado globalmente pelo Master
+  forcedOff Boolean @default(false)
+
+  guild DiscordGuild @relation(fields: [guildId], references: [id], onDelete: Cascade)
+
+  @@unique([guildId, key])
+}
+
+model GuildPermission {
+  id      String @id @default(cuid())
+  userId  String
+  guildId String
+  /// Verificado na API do Discord (owner / ADMINISTRATOR / MANAGE_GUILD)
+  canManage Boolean @default(false)
+  syncedAt  DateTime @default(now())
+
+  user  User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  guild DiscordGuild @relation(fields: [guildId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, guildId])
+  @@index([guildId])
+}
+
+/// ===================== Moderação =====================
+
+model ModerationCase {
+  id          String   @id @default(cuid())
+  guildId     String
+  caseNumber  Int
+  action      String // ban, kick, timeout, untimeout, warn, ...
+  targetId    String
+  moderatorId String
+  reason      String?
+  durationSec Int?
+  createdAt   DateTime @default(now())
+
+  guild DiscordGuild @relation(fields: [guildId], references: [id], onDelete: Cascade)
+
+  @@unique([guildId, caseNumber])
+  @@index([guildId, targetId])
+  @@index([guildId, createdAt])
+}
+
+model Warning {
+  id          String   @id @default(cuid())
+  guildId     String
+  userId      String
+  moderatorId String
+  reason      String
+  active      Boolean  @default(true)
+  createdAt   DateTime @default(now())
+
+  guild DiscordGuild @relation(fields: [guildId], references: [id], onDelete: Cascade)
+
+  @@index([guildId, userId])
+}
+
+/// ===================== Tickets =====================
+
+model Ticket {
+  id           String    @id @default(cuid())
+  guildId      String
+  number       Int
+  channelId    String?   @unique
+  openerId     String
+  category     String?
+  status       String    @default("open") // open, closed
+  claimedById  String?
+  rating       Int?
+  ratingNote   String?
+  createdAt    DateTime  @default(now())
+  closedAt     DateTime?
+
+  guild    DiscordGuild    @relation(fields: [guildId], references: [id], onDelete: Cascade)
+  messages TicketMessage[]
+
+  @@unique([guildId, number])
+  @@index([guildId, status])
+}
+
+model TicketMessage {
+  id        String   @id @default(cuid())
+  ticketId  String
+  authorId  String
+  authorTag String
+  content   String
+  createdAt DateTime @default(now())
+
+  ticket Ticket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  @@index([ticketId, createdAt])
+}
+
+/// ===================== Boas-vindas / IA =====================
+
+model WelcomeConfig {
+  guildId        String  @id
+  enabled        Boolean @default(false)
+  channelId      String?
+  joinMessage    String  @default("Bem-vindo(a), {user}! Agora somos {memberCount} membros em {server}.")
+  leaveMessage   String?
+  imageUrl       String?
+  autoRoleIds    String[] @default([])
+  useEmbed       Boolean @default(true)
+
+  guild DiscordGuild @relation(fields: [guildId], references: [id], onDelete: Cascade)
+}
+
+model AIConfig {
+  guildId         String  @id
+  enabled         Boolean @default(false)
+  provider        String? // openai, anthropic, ...
+  model           String?
+  /// Chave própria do servidor, se houver (criptografada)
+  apiKeyEnc       String?
+  temperature     Float   @default(0.7)
+  maxTokens       Int     @default(500)
+  personality     String?
+  serverRules     String? // Texto cadastrado; sem ele a IA deve dizer que não há regras cadastradas
+  allowedChannels String[] @default([])
+
+  guild DiscordGuild @relation(fields: [guildId], references: [id], onDelete: Cascade)
+}
+
+model AIUsage {
+  id        String   @id @default(cuid())
+  guildId   String
+  day       DateTime @db.Date
+  messages  Int      @default(0)
+  tokens    Int      @default(0)
+
+  guild DiscordGuild @relation(fields: [guildId], references: [id], onDelete: Cascade)
+
+  @@unique([guildId, day])
+}
+
+/// ===================== XP / Economia =====================
+
+model Level {
+  id       String   @id @default(cuid())
+  guildId  String
+  userId   String
+  xp       Int      @default(0)
+  level    Int      @default(0)
+  messages Int      @default(0)
+  lastXpAt DateTime?
+
+  guild DiscordGuild @relation(fields: [guildId], references: [id], onDelete: Cascade)
+
+  @@unique([guildId, userId])
+  @@index([guildId, xp])
+}
+
+model XPTransaction {
+  id        String   @id @default(cuid())
+  guildId   String
+  userId    String
+  amount    Int
+  reason    String
+  createdAt DateTime @default(now())
+
+  guild DiscordGuild @relation(fields: [guildId], references: [id], onDelete: Cascade)
+
+  @@index([guildId, userId])
+}
+
+model EconomyWallet {
+  id        String @id @default(cuid())
+  guildId   String
+  userId    String
+  balance   BigInt @default(0)
+  lastDaily DateTime?
+
+  guild DiscordGuild @relation(fields: [guildId], references: [id], onDelete: Cascade)
+
+  @@unique([guildId, userId])
+  @@index([guildId, balance])
+}
+
+model EconomyTransaction {
+  id         String   @id @default(cuid())
+  guildId    String
+  fromUserId String?
+  toUserId   String?
+  amount     BigInt
+  kind       String // daily, transfer, work, shop
+  createdAt  DateTime @default(now())
+
+  guild DiscordGuild @relation(fields: [guildId], references: [id], onDelete: Cascade)
+
+  @@index([guildId, createdAt])
+}
+
+/// ===================== Sorteios / Eventos / Sugestões =====================
+
+model Giveaway {
+  id           String    @id @default(cuid())
+  guildId      String
+  channelId    String
+  messageId    String?   @unique
+  prize        String
+  winnersCount Int       @default(1)
+  endsAt       DateTime
+  requirements Json      @default("{}")
+  status       String    @default("running") // running, ended
+  winners      String[]  @default([])
+  /// Semente registrada para tornar o sorteio auditável
+  drawSeed     String?
+  createdBy    String
+  createdAt    DateTime  @default(now())
+
+  guild DiscordGuild @relation(fields: [guildId], references: [id], onDelete: Cascade)
+
+  @@index([status, endsAt])
+}
+
+model Event {
+  id          String   @id @default(cuid())
+  guildId     String
+  title       String
+  description String?
+  startsAt    DateTime
+  remindAt    DateTime?
+  channelId   String?
+  messageId   String?
+  attendees   String[] @default([])
+  createdBy   String
+  createdAt   DateTime @default(now())
+
+  guild DiscordGuild @relation(fields: [guildId], references: [id], onDelete: Cascade)
+
+  @@index([guildId, startsAt])
+}
+
+model Suggestion {
+  id        String   @id @default(cuid())
+  guildId   String
+  authorId  String
+  content   String
+  messageId String?
+  upvotes   String[] @default([])
+  downvotes String[] @default([])
+  status    String   @default("pending") // pending, approved, rejected
+  reviewerId String?
+  createdAt DateTime @default(now())
+
+  guild DiscordGuild @relation(fields: [guildId], references: [id], onDelete: Cascade)
+
+  @@index([guildId, status])
+}
+
+/// ===================== Integrações =====================
+
+model TwitchIntegration {
+  id         String  @id @default(cuid())
+  guildId    String
+  channelLogin String
+  notifyChannelId String
+  roleId     String?
+  message    String  @default("{channel} está ao vivo: {title} {url}")
+  lastStreamId String? // evita notificação duplicada
+
+  guild DiscordGuild @relation(fields: [guildId], references: [id], onDelete: Cascade)
+
+  @@unique([guildId, channelLogin])
+}
+
+model YouTubeIntegration {
+  id         String  @id @default(cuid())
+  guildId    String
+  ytChannelId String
+  notifyChannelId String
+  roleId     String?
+  message    String  @default("{channel} publicou: {title} {url}")
+  lastVideoId String? // evita notificação duplicada
+
+  guild DiscordGuild @relation(fields: [guildId], references: [id], onDelete: Cascade)
+
+  @@unique([guildId, ytChannelId])
+}
+
+/// ===================== Planos e pagamentos =====================
+
+model Plan {
+  id               String   @id @default(cuid())
+  slug             String   @unique
+  name             String
+  description      String?
+  tier             String   // FREE | PREMIUM | BUSINESS
+  priceCents       Int      @default(0)
+  currency         String   @default("BRL")
+  /// frequência: valor + tipo (months/days)
+  frequency        Int      @default(1)
+  frequencyType    String   @default("months")
+  features         Json     @default("[]")
+  limits           Json     @default("{}")
+  active           Boolean  @default(false)
+  sortOrder        Int      @default(0)
+  mercadopagoPlanId String? @unique
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  subscriptions Subscription[]
+}
+
+model Subscription {
+  id                         String    @id @default(cuid())
+  userId                     String
+  guildId                    String
+  planId                     String
+  mercadopagoSubscriptionId  String?   @unique
+  status                     String    @default("pending") // pending|authorized|paused|cancelled|payment_failed|expired
+  amountCents                Int
+  startedAt                  DateTime?
+  currentPeriodEnd           DateTime?
+  nextBillingAt              DateTime?
+  cancelledAt                DateTime?
+  lastFailedAt               DateTime?
+  createdAt                  DateTime  @default(now())
+  updatedAt                  DateTime  @updatedAt
+
+  user     User         @relation(fields: [userId], references: [id])
+  guild    DiscordGuild @relation(fields: [guildId], references: [id])
+  plan     Plan         @relation(fields: [planId], references: [id])
+  payments Payment[]
+
+  @@index([guildId, status])
+  @@index([userId])
+}
+
+model Payment {
+  id                String    @id @default(cuid())
+  subscriptionId    String?
+  userId            String
+  guildId           String
+  planId            String?
+  amountCents       Int
+  currency          String    @default("BRL")
+  paymentMethod     String?
+  /// "subscription" ou "pix_oneoff"
+  kind              String    @default("subscription")
+  externalPaymentId String    @unique
+  status            String    // approved, pending, rejected, refunded, ...
+  periodDays        Int?      // para PIX avulso: dias de acesso concedidos
+  paidAt            DateTime?
+  createdAt         DateTime  @default(now())
+
+  subscription Subscription? @relation(fields: [subscriptionId], references: [id])
+  user         User          @relation(fields: [userId], references: [id])
+  guild        DiscordGuild  @relation(fields: [guildId], references: [id])
+
+  @@index([guildId, status])
+  @@index([createdAt])
+}
+
+model WebhookEvent {
+  id               String    @id @default(cuid())
+  provider         String
+  /// id do recurso + tipo (chave de idempotência)
+  eventId          String
+  eventType        String
+  processingStatus String    @default("received") // received, processed, failed, ignored
+  error            String?
+  receivedAt       DateTime  @default(now())
+  processedAt      DateTime?
+
+  @@unique([provider, eventId, eventType])
+}
+
+model Coupon {
+  id          String    @id @default(cuid())
+  code        String    @unique
+  percentOff  Int?
+  amountOffCents Int?
+  maxUses     Int?
+  usedCount   Int       @default(0)
+  expiresAt   DateTime?
+  active      Boolean   @default(true)
+  createdAt   DateTime  @default(now())
+}
+
+/// Configuração global editável pelo Master (gateway, políticas)
+model PlatformSetting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt
+}
+
+/// ===================== Bot próprio (token do cliente) =====================
+
+model CustomBotInstance {
+  id           String   @id @default(cuid())
+  ownerId      String
+  appName      String
+  clientId     String   @unique
+  status       String   @default("inactive") // inactive, validating, active, error
+  lastError    String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  owner      User                @relation(fields: [ownerId], references: [id])
+  credential EncryptedCredential?
+  guilds     DiscordGuild[]
+}
+
+model EncryptedCredential {
+  id           String   @id @default(cuid())
+  instanceId   String   @unique
+  ciphertext   String
+  iv           String
+  authTag      String
+  last4        String
+  rotatedAt    DateTime @default(now())
+
+  instance CustomBotInstance @relation(fields: [instanceId], references: [id], onDelete: Cascade)
+}
+
+/// ===================== Auditoria =====================
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  userId    String?
+  guildId   String?
+  action    String
+  metadata  Json     @default("{}")
+  ip        String?
+  createdAt DateTime @default(now())
+
+  user  User?         @relation(fields: [userId], references: [id])
+  guild DiscordGuild? @relation(fields: [guildId], references: [id])
+
+  @@index([guildId, createdAt])
+  @@index([createdAt])
+}

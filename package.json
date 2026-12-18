@@ -1,0 +1,20 @@
+{
+  "name": "girinexs-bot",
+  "private": true,
+  "version": "0.1.0",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "build": "npm run build -w @girinexs/shared && npm run build -w @girinexs/db && npm run build -w @girinexs/api && npm run build -w @girinexs/bot && npm run build -w @girinexs/web",
+    "db:generate": "npm run generate -w @girinexs/db",
+    "db:migrate": "npm run migrate:deploy -w @girinexs/db",
+    "start:api": "npm run start -w @girinexs/api",
+    "start:bot": "npm run start -w @girinexs/bot",
+    "build:bot": "npm run build -w @girinexs/shared && npm run build -w @girinexs/db && npm run build -w @girinexs/bot"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
