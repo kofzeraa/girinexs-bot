@@ -99,7 +99,7 @@ export function registerEventHandlers(client: Client, customId: string | null) {
       const d = await getGuildData(m.guild.id);
       if (!servedBy(d, customId) || !d.modules.welcome || !d.welcome?.enabled || !d.welcome.leaveMessage || !d.welcome.channelId) return;
       const ch = m.guild.channels.cache.get(d.welcome.channelId);
-      if (ch?.isTextBased() && "send" in ch)
+      if (ch?.isTextBased() && !ch.isDMBased() && "send" in ch)
         await ch.send(render(d.welcome.leaveMessage, { user: m.user.tag, username: m.user.username, server: m.guild.name, memberCount: m.guild.memberCount })).catch(() => undefined);
     } catch { log("error", "erro em guildMemberRemove"); }
   });
