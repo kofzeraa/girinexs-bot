@@ -80,7 +80,7 @@ export function registerEventHandlers(client: Client, customId: string | null) {
         for (const r of w.autoRoleIds) await m.roles.add(r, "Cargo automático").catch(() => undefined);
         if (w.channelId) {
           const ch = m.guild.channels.cache.get(w.channelId);
-          if (ch?.isTextBased() && "send" in ch) {
+          if (ch?.isTextBased() && !ch.isDMBased() && "send" in ch) {
             const text = render(w.joinMessage, { user: `<@${m.id}>`, username: m.user.username, server: m.guild.name, memberCount: m.guild.memberCount });
             if (w.useEmbed) {
               const e = brandEmbed(d, undefined, text).setThumbnail(m.user.displayAvatarURL());
